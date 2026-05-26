@@ -1241,13 +1241,14 @@ fun CameraPreview(
         }, ContextCompat.getMainExecutor(context))
 
         onDispose {
-            cameraExecutor.shutdown()
             try {
+                preview.setSurfaceProvider(null)
                 val cameraProvider = cameraProviderFuture.get()
                 cameraProvider.unbindAll()
             } catch (e: Exception) {
                 // handle safely
             }
+            cameraExecutor.shutdown()
         }
     }
 
