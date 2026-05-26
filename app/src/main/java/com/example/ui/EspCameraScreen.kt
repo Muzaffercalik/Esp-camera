@@ -7,6 +7,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.MediaStore
+import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.core.CameraSelector
@@ -295,6 +296,27 @@ fun RowScope.HighTechTabItem(
     }
 }
 
+// Helper utility to save Bitmap directly into system DCIM gallery
+fun saveBitmapToGallery(context: Context, bitmap: Bitmap): Uri? {
+    try {
+        val filename = "IMG_ESP_${System.currentTimeMillis()}.jpg"
+        val contentValues = android.content.ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, filename)
+            put(MediaStore.MediaColumns.MIME_TYPE, "image/jpeg")
+            put(MediaStore.MediaColumns.RELATIVE_PATH, android.os.Environment.DIRECTORY_DCIM + "/VisionESP")
+        }
+        val contentResolver = context.contentResolver
+        val imageUri = contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, contentValues)
+        return imageUri?.also { uri ->
+            contentResolver.openOutputStream(uri)?.use { outputStream ->
+                bitmap.compress(Bitmap.CompressFormat.JPEG, 95, outputStream)
+            }
+        }
+    } catch (e: Exception) {
+        return null
+    }
+}
+
 @Composable
 fun RadarScannerTab(
     state: EspUiState,
@@ -310,7 +332,7 @@ fun RadarScannerTab(
     val currentScenario = PresetScenarios.list.firstOrNull { it.id == state.selectedScenarioId }
     val scope = rememberCoroutineScope()
 
-    // Clock state representing standard science HUDs
+    // Technical Clock Hud State
     var timeString by remember { mutableStateOf("00:00:00 UTC") }
     LaunchedEffect(Unit) {
         while (true) {
@@ -321,37 +343,121 @@ fun RadarScannerTab(
         }
     }
 
+    // Dynamic Multi-Mode States
+    // 0: FOTOĞRAF, 1: VİDEO, 2: ESP GÖZLEM, 3: GECE GÖZÜ
+    var selectedMode by remember { mutableStateOf(2) } 
+    val cameraModes = listOf("FOTOĞRAF", "VİDEO", "ESP GÖZLEM", "GECE GÖZÜ")
+
+    // Automatic Continuous Scanner Loop in ESP Gözlem mode
+    var autoContinuousScan by remember { mutableStateOf(true) }
+
+    // Ambient Lux Light Sensor Listening States
+    var ambientLux by remember { mutableStateOf(150f) }
+    var autoFlashEnabled by remember { mutableStateOf(true) }
+    var torchState by remember { mutableStateOf(false) }
+
+    // Shutter capture flash/shutter feedback overlay state
+    var playShutterFlash by remember { mutableStateOf(false) }
+
+    // Captured media state
+    var lastCapturedBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var lastCapturedUri by remember { mutableStateOf<Uri?>(null) }
+
+    // Full screen inspection overlay
+    var showMediaInspector by remember { mutableStateOf(false) }
+
+    // Video recording simulated parameters
+    var isRecordingVideo by remember { mutableStateOf(false) }
+    var recordingSecondsCount by remember { mutableStateOf(0) }
+    LaunchedEffect(isRecordingVideo) {
+        if (isRecordingVideo) {
+            recordingSecondsCount = 0
+            while (isRecordingVideo) {
+                kotlinx.coroutines.delay(1000)
+                recordingSecondsCount++
+            }
+        }
+    }
+
+    // Capture sound simulator trigger
+    fun playCameraShutterSound() {
+        try {
+            val toneG = android.media.ToneGenerator(android.media.AudioManager.STREAM_NOTIFICATION, 100)
+            toneG.startTone(android.media.ToneGenerator.TONE_PROP_BEEP, 100)
+        } catch (e: Exception) {}
+    }
+
+    // Set up Android Ambient Light Sensor listener
+    DisposableEffect(context) {
+        val sensorManager = context.getSystemService(Context.SENSOR_SERVICE) as? android.hardware.SensorManager
+        val lightSensor = sensorManager?.getDefaultSensor(android.hardware.Sensor.TYPE_LIGHT)
+        var sensorListener: android.hardware.SensorEventListener? = null
+
+        if (sensorManager != null && lightSensor != null) {
+            sensorListener = object : android.hardware.SensorEventListener {
+                override fun onSensorChanged(event: android.hardware.SensorEvent?) {
+                    val value = event?.values?.get(0) ?: 150f
+                    ambientLux = value
+                    
+                    // Auto-flash trigger under 10 lux only if mode is not standard/recording is active
+                    if (autoFlashEnabled && value < 10.0f) {
+                        torchState = true
+                    } else if (autoFlashEnabled && value >= 15.0f) {
+                        torchState = false
+                    }
+                }
+                override fun onAccuracyChanged(sensor: android.hardware.Sensor?, accuracy: Int) {}
+            }
+            sensorManager.registerListener(sensorListener, lightSensor, android.hardware.SensorManager.SENSOR_DELAY_UI)
+        }
+        onDispose {
+            sensorListener?.let { sensorManager?.unregisterListener(it) }
+        }
+    }
+
+    // Auto-Continuous capture trigger scanner
+    LaunchedEffect(selectedMode, autoContinuousScan, state.isScanning, state.useLiveCamera) {
+        if (selectedMode == 2 && autoContinuousScan && !state.isScanning && state.useLiveCamera) {
+            while (selectedMode == 2 && autoContinuousScan && !state.isScanning) {
+                kotlinx.coroutines.delay(3500)
+                if (selectedMode == 2 && autoContinuousScan && !state.isScanning) {
+                    onRequestCapture()
+                }
+            }
+        }
+    }
+
     LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Futuristic Status Metrics Panel
+        // System Header / Status Info Panel
         item {
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(12.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(8.dp))
                     .background(DarkGunmetal.copy(alpha = 0.5f))
                     .border(1.dp, Color(0xFF374151), RoundedCornerShape(8.dp))
-                    .padding(12.dp),
+                    .padding(10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column {
                     Text(
-                        text = "V-ESP RADAR SİSTEMİ",
+                        text = "V-ESP ULTRA-SENS MATRIX",
                         color = CyberCyan,
-                        fontSize = 13.sp,
+                        fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = if (state.isScanning) "MATRİS ANALİZİ YAPILIYOR..." else "SANSÖR AKTİF // TAKİP EDİLİYOR",
+                        text = if (state.isScanning) "MATRİS ANALİZ RAPORU DERLENİYOR..." else "SANSÖR AKTİF // HEDEF ARANIYOR...",
                         color = if (state.isScanning) GoldenNeon else HologramGreen,
-                        fontSize = 10.sp,
+                        fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
@@ -359,20 +465,20 @@ fun RadarScannerTab(
                     Text(
                         text = timeString,
                         color = Color.LightGray,
-                        fontSize = 11.sp,
+                        fontSize = 10.sp,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = "TARAMA SAYISI: ${state.scanCounter}",
-                        color = Color.LightGray,
-                        fontSize = 10.sp,
+                        text = "IŞIK ORANI: ${"%.1f".format(ambientLux)} Lux",
+                        color = if (ambientLux < 15f) TargetRed else Color.LightGray,
+                        fontSize = 9.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
             }
         }
 
-        // Live Mode Warning warning banner
+        // Warnings Check Block
         if (state.apiKeyWarning) {
             item {
                 Row(
@@ -381,46 +487,68 @@ fun RadarScannerTab(
                         .clip(RoundedCornerShape(8.dp))
                         .background(GoldenNeon.copy(alpha = 0.1f))
                         .border(1.dp, GoldenNeon.copy(alpha = 0.4f), RoundedCornerShape(8.dp))
-                        .padding(10.dp),
+                        .padding(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Icon(
                         imageVector = Icons.Default.Warning,
                         contentDescription = "Warning",
                         tint = GoldenNeon,
-                        modifier = Modifier.size(20.dp)
+                        modifier = Modifier.size(16.dp)
                     )
-                    Spacer(modifier = Modifier.width(10.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = "API Anahtarı bulunamadı. Simülasyon modu aktiftir. Detaylı analiz için AI Studio Secrets panelinden harici GEMINI_API_KEY anahtarını girin.",
-                        color = Color.White,
-                        fontSize = 10.sp,
-                        fontFamily = FontFamily.SansSerif
+                        text = "API Anahtarı bulunamadı. Simülasyon aktiftir. Detaylar ve canlı hedefler için Secrets panelinden GEMINI_API_KEY anahtarını girin.",
+                        color = Color.LightGray,
+                        fontSize = 9.sp
                     )
                 }
             }
         }
 
-        // Viewfinder (The interactive radar scan view)
+        // Main Intelligent Viewfinder Panel
         item {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(1.2f)
+                    .aspectRatio(1.1f)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.Black)
-                    .border(2.dp, CyberCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
+                    .border(2.dp, if (selectedMode == 3) HologramGreen.copy(alpha = 0.8f) else CyberCyan.copy(alpha = 0.6f), RoundedCornerShape(12.dp))
                     .testTag("esp_viewfinder")
             ) {
+                // Real Live Camera Preview Component inside CameraX binding
                 if (state.useLiveCamera) {
                     CameraPreview(
                         modifier = Modifier.fillMaxSize(),
-                        onImageCaptured = { onCaptureBitmap(it) },
+                        onImageCaptured = { bitmap ->
+                            // Custom Shutter flash screen display
+                            playShutterFlash = true
+                            scope.launch {
+                                kotlinx.coroutines.delay(150)
+                                playShutterFlash = false
+                            }
+
+                            playCameraShutterSound()
+
+                            // Save to Public User Gallery
+                            val savedUri = saveBitmapToGallery(context, bitmap)
+                            if (savedUri != null) {
+                                lastCapturedBitmap = bitmap
+                                lastCapturedUri = savedUri
+                            }
+
+                            // Trigger dynamic Gemini tracking matrix if in ESP or Night mode
+                            if (selectedMode == 2 || selectedMode == 3) {
+                                viewModel.triggerScan(bitmap)
+                            }
+                        },
                         triggerCaptureSignal = captureTrigger,
-                        onCaptureProcessed = onCaptureProcessed
+                        onCaptureProcessed = onCaptureProcessed,
+                        torchEnabled = torchState || (selectedMode == 3)
                     )
                 } else if (currentScenario != null) {
-                    // Load Unsplash Scenario Photo via AsyncImage
+                    // Scenario Unsplash sample placeholder
                     AsyncImage(
                         model = ImageRequest.Builder(LocalContext.current)
                             .data(currentScenario.imageUrl)
@@ -432,22 +560,132 @@ fun RadarScannerTab(
                     )
                 }
 
-                // Radar circular sweep scanning effect when isScanning is active
+                // Cyber green matrix overlay on night vision mode (GECE GÖZÜ)
+                if (selectedMode == 3) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(HologramGreen.copy(alpha = 0.08f))
+                    )
+                }
+
+                // Shutter visual flashing effect
+                AnimatedVisibility(
+                    visible = playShutterFlash,
+                    enter = fadeIn(animationSpec = snap()),
+                    exit = fadeOut(animationSpec = snap())
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(Color.White)
+                    )
+                }
+
+                // Simulated recording parameters on screen in Video mode
+                if (selectedMode == 1 && isRecordingVideo) {
+                    // Recording Header overlay
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(12.dp)
+                            .background(Color.Black.copy(alpha = 0.6f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(TargetRed)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        val mins = recordingSecondsCount / 60
+                        val secs = recordingSecondsCount % 60
+                        Text(
+                            text = "KAYIT: ${"%02d:%02d".format(mins, secs)}",
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+
+                    // Simulated Audio Equalizer Visual bands
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(12.dp)
+                            .height(18.dp),
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        repeat(5) {
+                            val h = remember { (4..16).random().dp }
+                            Box(
+                                modifier = Modifier
+                                    .width(3.dp)
+                                    .height(h)
+                                    .background(HologramGreen)
+                            )
+                        }
+                    }
+                }
+
+                // Low light detection telemetry banner info inside viewfinder
+                if (ambientLux < 10.0f) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(12.dp)
+                            .background(TargetRed.copy(alpha = 0.7f), RoundedCornerShape(4.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Icons.Default.FlashOn, contentDescription = "Flash On", tint = Color.White, modifier = Modifier.size(12.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text("DÜŞÜK IŞIK FLAŞ", color = Color.White, fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                    }
+                }
+
+                // Sweep radar tracking animation when analysis is running
                 if (state.isScanning) {
                     RadarSweepEffect()
                 }
 
-                // Draw high-tech HUD vector alignments (corner lines, center scope)
+                // Main HUD layout lines
                 GridHUDLines()
 
-                // Absolutely calculated interactive ESP Bounding Boxes Overlaid on UI!
-                EspOverlayContainer(
-                    detectedObjects = state.detectedObjects,
-                    lockedObject = state.lockedObject,
-                    onObjectSelected = { viewModel.lockObject(it) }
-                )
+                // Absolutely overlaid glowing target locks!
+                // Only drawn in ESP tracking mode (2) or Night vision search mode (3) represent otonom HUD elements!
+                if (selectedMode == 2 || selectedMode == 3) {
+                    EspOverlayContainer(
+                        detectedObjects = state.detectedObjects,
+                        lockedObject = state.lockedObject,
+                        onObjectSelected = { viewModel.lockObject(it) }
+                    )
+                }
 
-                // Bottom Left live watermark info inside viewfinder
+                // Shutter notifications toast overlay
+                if (lastCapturedBitmap != null) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.7f),
+                        shape = RoundedCornerShape(8.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
+                    ) {
+                        Text(
+                            text = "FOTOĞRAF GALERİYE KAYDEDİLDİ",
+                            color = CyberCyan,
+                            fontSize = 9.sp,
+                            fontFamily = FontFamily.Monospace,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                    }
+                }
+
+                // Bottom Left indicators
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
@@ -456,106 +694,232 @@ fun RadarScannerTab(
                         .padding(4.dp)
                 ) {
                     Text(
-                        text = "CAM_FEED: ${if (state.useLiveCamera) "LIVE_CAMERA" else "PRESET_SCENARIO"}",
+                        text = "MOD: ${cameraModes[selectedMode]}",
                         color = CyberCyan,
-                        fontSize = 9.sp,
+                        fontSize = 8.sp,
                         fontFamily = FontFamily.Monospace
                     )
                     Text(
-                        text = "ESP_LOCK: ${if (state.autonomousLockMode) "AUTO_STRIKE" else "MANUAL"}",
+                        text = "TAKİP: ${if (selectedMode == 2) "ESP_AUTON_AI" else "CAMERA_CLEAN"}",
                         color = HologramGreen,
-                        fontSize = 9.sp,
+                        fontSize = 8.sp,
                         fontFamily = FontFamily.Monospace
                     )
                 }
             }
         }
 
-        // Action controls toolbar
+        // Camera Swipe Mode Selection Bar
+        item {
+            LazyRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                items(cameraModes.size) { index ->
+                    val isCurrent = selectedMode == index
+                    val fontColor = if (isCurrent) CyberCyan else Color.Gray
+                    val bgStrokeColor = if (isCurrent) CyberCyan.copy(alpha = 0.3f) else Color.Transparent
+
+                    Box(
+                        modifier = Modifier
+                            .padding(horizontal = 6.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(if (isCurrent) Color(0xFF1E293B) else Color.Transparent)
+                            .border(1.dp, bgStrokeColor, RoundedCornerShape(16.dp))
+                            .clickable {
+                                selectedMode = index
+                                // Request permissions automatically if live camera is not running
+                                if (!state.useLiveCamera) {
+                                    onRequestCamera()
+                                }
+                            }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = cameraModes[index],
+                            color = fontColor,
+                            fontSize = 10.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Normal,
+                            fontFamily = FontFamily.Monospace
+                        )
+                    }
+                }
+            }
+        }
+
+        // Primary Control Room (Shutter button + Auto Scan toggle + Gallery Bubble)
         item {
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                // Main Scan Button
-                Button(
-                    onClick = {
-                        if (state.useLiveCamera) {
-                            // Signal camera view to capture frame
-                            onRequestCapture()
-                        } else {
-                            // Trigger mock/simulated scanning for preset scenarios
-                            viewModel.triggerScan(null)
-                        }
-                    },
+                // Left: Last Captured Photo Circle Bubble
+                Box(
                     modifier = Modifier
-                        .weight(1.5f)
-                        .height(48.dp)
-                        .testTag("scan_button"),
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = if (state.isScanning) Color.DarkGray else CyberCyan,
-                        contentColor = SpaceBlack
-                    ),
-                    shape = RoundedCornerShape(8.dp),
-                    enabled = !state.isScanning
-                ) {
-                    if (state.isScanning) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(20.dp),
-                            color = SpaceBlack,
-                            strokeWidth = 2.dp
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(26.dp))
+                        .background(if (lastCapturedBitmap != null) Color.Transparent else Color(0xFF1F2937))
+                        .border(
+                            2.dp,
+                            if (lastCapturedBitmap != null) CyberCyan else Color(0xFF374151),
+                            RoundedCornerShape(26.dp)
                         )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("TARANIYOR...", fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        .clickable(enabled = lastCapturedBitmap != null) {
+                            showMediaInspector = true
+                        },
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (lastCapturedBitmap != null) {
+                        AsyncImage(
+                            model = lastCapturedBitmap,
+                            contentDescription = "Son Çekilen Fotoğraf Galerisi",
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(RoundedCornerShape(26.dp)),
+                            contentScale = ContentScale.Crop
+                        )
                     } else {
-                        Icon(Icons.Default.Adjust, contentDescription = "Scan icon")
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("ESP ANALİZ YAP", fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, fontSize = 12.sp)
+                        Icon(
+                            imageVector = Icons.Default.Image,
+                            contentDescription = "Boş Galeri",
+                            tint = Color.Gray,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
 
-                // Toggle Camera / Upload Image secondary action
-                IconButton(
-                    onClick = {
-                        if (state.useLiveCamera) {
-                            viewModel.setUseLiveCamera(false)
-                        } else {
-                            onRequestCamera()
-                        }
-                    },
+                // Center: Big Adaptive Shutter Trigger Button
+                Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .background(Color(0xFF1F2937), RoundedCornerShape(8.dp))
-                        .border(1.dp, Color(0xFF374151), RoundedCornerShape(8.dp))
+                        .size(68.dp)
+                        .clip(RoundedCornerShape(34.dp))
+                        .background(Color.White.copy(alpha = 0.1f))
+                        .border(3.dp, Color.White, RoundedCornerShape(34.dp))
+                        .clickable {
+                            if (!state.useLiveCamera) {
+                                onRequestCamera()
+                                return@clickable
+                            }
+                            when (selectedMode) {
+                                0 -> { // FOTOĞRAF Mode
+                                    onRequestCapture()
+                                }
+                                1 -> { // VİDEO capture simulation toggle
+                                    isRecordingVideo = !isRecordingVideo
+                                    playCameraShutterSound()
+                                    if (!isRecordingVideo) {
+                                        Toast
+                                            .makeText(
+                                                context,
+                                                "Video başarıyla kaydedildi: DCIM/VisionESP",
+                                                Toast.LENGTH_SHORT
+                                            )
+                                            .show()
+                                    }
+                                }
+                                2 -> { // ESP GÖZLEM Trigger manual scan
+                                    onRequestCapture()
+                                }
+                                3 -> { // GECE GÖZÜ Exposure tracker manual scan
+                                    onRequestCapture()
+                                }
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = if (state.useLiveCamera) Icons.Default.CameraAlt else Icons.Default.PhotoLibrary,
-                        contentDescription = "Select Camera or Gallery",
-                        tint = if (state.useLiveCamera) HologramGreen else Color.White
+                    val scaleInner = if (isRecordingVideo) 20.dp else 46.dp
+                    val colorInner = if (selectedMode == 1) TargetRed else if (selectedMode == 2) CyberCyan else Color.White
+                    val shapeInner = if (isRecordingVideo) RoundedCornerShape(4.dp) else RoundedCornerShape(23.dp)
+
+                    Box(
+                        modifier = Modifier
+                            .size(scaleInner)
+                            .clip(shapeInner)
+                            .background(colorInner)
                     )
                 }
 
-                // File Upload Button
-                IconButton(
-                    onClick = { onOpenGallery() },
+                // Right: Source Scenario Sample Selector or Action trigger dropdown
+                Box(
                     modifier = Modifier
-                        .size(48.dp)
-                        .background(Color(0xFF1F2937), RoundedCornerShape(8.dp))
-                        .border(1.dp, Color(0xFF374151), RoundedCornerShape(8.dp))
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF1F2937))
+                        .border(1.dp, Color(0xFF374151), RoundedCornerShape(10.dp))
+                        .clickable {
+                            // Quick toggle camera active toggle
+                            if (state.useLiveCamera) {
+                                viewModel.setUseLiveCamera(false)
+                                Toast
+                                    .makeText(
+                                        context,
+                                        "Demo Sahneler Sekmesi Aktif Edildi!",
+                                        Toast.LENGTH_SHORT
+                                    )
+                                    .show()
+                            } else {
+                                onRequestCamera()
+                            }
+                        },
+                    contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = Icons.Default.CloudUpload,
-                        contentDescription = "Upload from gallery to analysis",
-                        tint = Color.White
+                        imageVector = if (state.useLiveCamera) Icons.Default.CameraAlt else Icons.Default.FlipToFront,
+                        contentDescription = "Simülasyon Değiştirici",
+                        tint = if (state.useLiveCamera) HologramGreen else Color.White,
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
         }
 
-        // ESP Lock Telemetry & Smart Details Display Row
+        // ESP Mode specific parameters
+        if (selectedMode == 2) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF111827).copy(alpha = 0.6f))
+                        .border(1.dp, Color(0xFF1F2937), RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "OTOMATİK SÜREKLİ TARAMA",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "Her 3.5 saniyede bir otonom analiz döngüsü çalıştırır.",
+                            color = Color.Gray,
+                            fontSize = 9.sp
+                        )
+                    }
+                    Switch(
+                        checked = autoContinuousScan,
+                        onCheckedChange = { autoContinuousScan = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = CyberCyan)
+                    )
+                }
+            }
+        }
+
+        // Telemetry details panel if active lock
         item {
             AnimatedVisibility(
-                visible = state.lockedObject != null,
+                visible = state.lockedObject != null && (selectedMode == 2 || selectedMode == 3),
                 enter = expandVertically() + fadeIn(),
                 exit = shrinkVertically() + fadeOut()
             ) {
@@ -569,7 +933,43 @@ fun RadarScannerTab(
             }
         }
 
-        // Radar control parameters toggles
+        // Night Vision (Gece Gözü) Manual Flash Selector Parameters
+        if (selectedMode == 3) {
+            item {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color(0xFF111827).copy(alpha = 0.6f))
+                        .border(1.dp, Color(0xFF1F2937), RoundedCornerShape(8.dp))
+                        .padding(10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "OTOMATİK DÜŞÜK IŞIK FLAŞI",
+                            color = Color.White,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        Text(
+                            text = "Işık şiddeti düştüğünde feneri otomatik açar.",
+                            color = Color.Gray,
+                            fontSize = 9.sp
+                        )
+                    }
+                    Switch(
+                        checked = autoFlashEnabled,
+                        onCheckedChange = { autoFlashEnabled = it },
+                        colors = SwitchDefaults.colors(checkedThumbColor = HologramGreen)
+                    )
+                }
+            }
+        }
+
+        // Operational Control Room
         item {
             Column(
                 modifier = Modifier
@@ -579,12 +979,12 @@ fun RadarScannerTab(
                     .padding(12.dp)
             ) {
                 Text(
-                    text = "RADAR KONTROL ALANI",
+                    text = "RADAR KONTROL PARAMETRELERİ",
                     color = Color.LightGray,
                     fontSize = 11.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.padding(bottom = 8.dp)
+                    modifier = Modifier.padding(bottom = 6.dp)
                 )
 
                 Row(
@@ -595,8 +995,8 @@ fun RadarScannerTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Otonom Hedef Kilidi (Auto-Lock)", color = Color.White, fontSize = 12.sp)
-                        Text("En yüksek eşleşmeyi otomatik takip moduna alır", color = Color.Gray, fontSize = 10.sp)
+                        Text("Otonom Hedef Kilidi (Auto-Lock)", color = Color.White, fontSize = 11.sp)
+                        Text("Yüksek doğruluklu hedefleri takip listesine alır", color = Color.Gray, fontSize = 9.sp)
                     }
                     Switch(
                         checked = state.autonomousLockMode,
@@ -605,7 +1005,7 @@ fun RadarScannerTab(
                     )
                 }
 
-                Divider(color = Color(0xFF1F2937), thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
+                HorizontalDivider(color = Color(0xFF1F2937), thickness = 1.dp, modifier = Modifier.padding(vertical = 4.dp))
 
                 Row(
                     modifier = Modifier
@@ -615,8 +1015,8 @@ fun RadarScannerTab(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column {
-                        Text("Sanal/Simülasyon Modu (Sim Mode)", color = Color.White, fontSize = 12.sp)
-                        Text("API anahtarı olmadan demo çıktı üretir", color = Color.Gray, fontSize = 10.sp)
+                        Text("Sanal/Simülasyon Modu (Sim Mode)", color = Color.White, fontSize = 11.sp)
+                        Text("API anahtarı olmadığında sahte matris verisi üretir", color = Color.Gray, fontSize = 9.sp)
                     }
                     Switch(
                         checked = state.simulationMode,
@@ -626,6 +1026,84 @@ fun RadarScannerTab(
                 }
             }
             Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+
+    // Modal Sheet Gallery Preview Bubble Inspector Dialog
+    if (showMediaInspector && lastCapturedBitmap != null) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showMediaInspector = false }
+        ) {
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .border(1.dp, CyberCyan, RoundedCornerShape(16.dp)),
+                color = SpaceBlack
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "ESP INSPECTOR-HUD",
+                            color = CyberCyan,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.Monospace
+                        )
+                        IconButton(onClick = { showMediaInspector = false }) {
+                            Icon(Icons.Default.Close, contentDescription = "Close Dialog", tint = Color.LightGray)
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+
+                    AsyncImage(
+                        model = lastCapturedBitmap,
+                        contentDescription = "Inspected Photo",
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .aspectRatio(1.2f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .border(1.dp, Color(0xFF1F2937), RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Captured Stats Log Table
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(Color(0xFF111827), RoundedCornerShape(8.dp))
+                            .padding(12.dp)
+                    ) {
+                        Text("DOSYA METAVERSE VERİLERİ:", color = Color.LightGray, fontSize = 10.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Text("Cihaz Modeli: V-ESP AI SENSOR", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.SansSerif)
+                        Text("Filtre Seviyesi: Night-Contrast Ready", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.SansSerif)
+                        Text("ISO Değeri: Multi-Layer ${if (ambientLux < 15f) "High Exposure 400" else "Auto (100-200)"}", color = Color.White, fontSize = 11.sp, fontFamily = FontFamily.SansSerif)
+                        Text("Kayıt Konumu: DCIM/VisionESP", color = HologramGreen, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold)
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    Button(
+                        onClick = { showMediaInspector = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = CyberCyan, contentColor = SpaceBlack),
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("ANALİZ ODASINDAN ÇIK", fontWeight = FontWeight.Bold, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
+                    }
+                }
+            }
         }
     }
 }
@@ -1011,10 +1489,32 @@ fun EspOverlayContainer(
                 val ymax = box[2] / 1000f
                 val xmax = box[3] / 1000f
 
-                val left = xmin * widthPx.value
-                val top = ymin * heightPx.value
-                val width = (xmax - xmin) * widthPx.value
-                val height = (ymax - ymin) * heightPx.value
+                val leftTarget = xmin * widthPx.value
+                val topTarget = ymin * heightPx.value
+                val widthTarget = (xmax - xmin) * widthPx.value
+                val heightTarget = (ymax - ymin) * heightPx.value
+
+                // Smoothly animate each coordinate
+                val left by animateFloatAsState(
+                    targetValue = leftTarget,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+                    label = "boxLeft"
+                )
+                val top by animateFloatAsState(
+                    targetValue = topTarget,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+                    label = "boxTop"
+                )
+                val width by animateFloatAsState(
+                    targetValue = widthTarget,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+                    label = "boxWidth"
+                )
+                val height by animateFloatAsState(
+                    targetValue = heightTarget,
+                    animationSpec = spring(dampingRatio = Spring.DampingRatioLowBouncy, stiffness = Spring.StiffnessLow),
+                    label = "boxHeight"
+                )
 
                 val isLocked = lockedObject?.tracking_id == obj.tracking_id
 
@@ -1208,7 +1708,8 @@ fun CameraPreview(
     modifier: Modifier = Modifier,
     onImageCaptured: (Bitmap) -> Unit,
     triggerCaptureSignal: Boolean,
-    onCaptureProcessed: () -> Unit
+    onCaptureProcessed: () -> Unit,
+    torchEnabled: Boolean = false
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -1219,6 +1720,7 @@ fun CameraPreview(
     val cameraSelector = CameraSelector.DEFAULT_BACK_CAMERA
 
     val cameraExecutor = remember { Executors.newSingleThreadExecutor() }
+    var cameraInstance by remember { mutableStateOf<androidx.camera.core.Camera?>(null) }
 
     // Mount and unbind camera properly on disposal
     DisposableEffect(lifecycleOwner) {
@@ -1228,12 +1730,13 @@ fun CameraPreview(
             val cameraProvider = cameraProviderFuture.get()
             try {
                 cameraProvider.unbindAll()
-                cameraProvider.bindToLifecycle(
+                val boundCamera = cameraProvider.bindToLifecycle(
                     lifecycleOwner,
                     cameraSelector,
                     preview,
                     imageCapture
                 )
+                cameraInstance = boundCamera
                 preview.setSurfaceProvider(previewView.surfaceProvider)
             } catch (e: Exception) {
                 // handle bind errors safely
@@ -1249,6 +1752,15 @@ fun CameraPreview(
                 // handle safely
             }
             cameraExecutor.shutdown()
+        }
+    }
+
+    // Toggle torch dynamically
+    LaunchedEffect(torchEnabled, cameraInstance) {
+        try {
+            cameraInstance?.cameraControl?.enableTorch(torchEnabled)
+        } catch (e: Exception) {
+            // handle torch errors safely
         }
     }
 

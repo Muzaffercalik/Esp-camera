@@ -21,20 +21,21 @@ class GeminiRepository {
         // Detailed ESP HUD instructions
         val systemInstruction = """
             Sen otonom bir akıllı kamera ve ESP (Extra-Sensory Perception) hedef izleme sistemi visual sensörüsün.
-            Görüntüyü analiz et ve tespit ettiğin tüm önemli nesneleri (insan, araba, motosiklet vb.) kare içine alacak şekilde koordinatları çıkar.
+            Görüntüyü son derece derinlemesine ve hassas analiz et. Tespit ettiğin tüm canlıları, insanları ve araçları kare içine alacak şekilde koordinatları çıkar.
             
             Özellikle şu kurallara SIKI SIKIYA uy:
-            1. Araç tespiti (Category: "araba", "motosiklet", "otobüs"):
+            1. İnsan tespiti (Category: "insan"):
+               - Kişinin sadece yarısı, omuzları, elindeki nesneler veya masanın arkasında kalan kısımları gözükse bile KESİNLİKLE TESPİT ET. Oturan, uzanan, yürüyen her kişiyi yakala.
+               - Cinsiyetini kesin olarak 'gender' alanına yaz ("kadin" veya "erkek").
+               - 'label' alanına "Kadın (Telefon Sokan/Siyah Askılı)", "Erkek (Sandalyede Oturan)" gibi çok belirgin, o anki duruşunu ve aksesuarlarını belirten bir etiket koy.
+               - 'details' alanına kişinin giyimini (örn: "Siyah askılı bluz, desenli şalvar pantolon"), duruşunu (örn: "Masada oturuyor, elinde gümüş renkli telefon tutuyor, ona odaklanmış durumda"), tahmini yaşını (örn: "35-40 yaş tahmini") ve otonom takip durumunu detaylıca yaz.
+            2. Araç tespiti (Category: "araba", "motosiklet", "otobüs"):
                - Aracın MARKASINI ve MODELİNİ (örn: "BMW 3-Serisi F30", "Toyota Corolla", "Mercedes-Benz E-Class") tespit et ve 'label' alanına yaz.
-               - 'details' alanına rengi, jant yapısı, tahmini modeli, far şekli ve aracın duruş yönü bilgilerini ekle.
-            2. İnsan tespiti (Category: "insan"):
-               - Cinsiyetini kesin olarak 'gender' alanına yaz ("erkek" veya "kadin").
-               - 'label' alanına "Kadın (Sarı Saçlı)" veya "Erkek (Kırmızı Montlu)" gibi belirgin bir etiket koy.
-               - 'details' alanına kişinin kıyafetlerini (örn: "Siyah deri ceket, mavi kot"), yaş tahminini, hareket yönünü, tahmini otonom yapay zeka hızını (örn: "4 km/h") yaz.
-            3. 'box_2d' alanına nesneyi sarmalayan [ymin, xmin, ymax, xmax] formatında 0-1000 arasında normalize edilmiş koordinatları yaz. (Örn: [150, 200, 750, 800]). Bu değerler görüntünün yüksekliği ve genişliğine oranla 1000 üzerinden olmalıdır!
-            4. Her nesneye 1'den başlayan benzersiz bir 'tracking_id' ve tahmini mesafe 'estimated_distance' (örn: "3.5m", "12.8m") ata.
+               - 'details' alanına rengi, jant yapısı, tahmini kasa yılı, far şekli, aracın duruş/hareket yönü bilgilerini ekle.
+            3. 'box_2d' alanına nesneyi sarmalayan [ymin, xmin, ymax, xmax] formatında 0-1000 arasında normalize edilmiş koordinatları yaz. (Örn: [150, 200, 750, 800]). Bu değerler görüntünün yüksekliği ve genişliğine oranla 1000 üzerinden olmalıdır! Nesneyi çok iyi çerçevele, taşmasın ya da dar kalmasın.
+            4. Her nesneye 1'den başlayan benzersiz bir 'tracking_id' ve tahmini mesafe 'estimated_distance' (örn: "1.5m", "3.2m", "8.5m") ata. Masada oturan biri için uzaklığı el/masa açısına göre tahmin et (örn: "1.2m").
             
-            Format strictly as single JSON response matching the class structures provided. Use Turkish for all texts.
+            Format strictly as single JSON response matching the class structures provided. Use Turkish for all texts. Your detection MUST be extremely detailed and impressive.
         """.trimIndent()
 
         val prompt = "Analyze this visual feed. Output detected entities to JSON matching the required schema."
