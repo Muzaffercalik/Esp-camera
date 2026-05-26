@@ -1,0 +1,6 @@
+{
+  "name": "VisionESP AI",
+  "description": "Otonom nesne takip ve detaylı ESP analiz (cinsiyet, araba markası vb.) özellikli akıllı AI kamera uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
